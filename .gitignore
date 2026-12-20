@@ -1,0 +1,23 @@
+# Default-deny: only the scripts at the top level are tracked. Runtime state is
+# per-machine noise, and some of it is secret (aria2 writes the Authorization
+# header into aria2.session, and rpc.secret holds the RPC token).
+/*
+!/.gitignore
+!/README.md
+!/aria2-hf-download.sh
+!/gen_input.py
+!/hf-aria2-status.sh
+!/hf-aria2-stop.sh
+
+# belt and braces, in case something is added below a directory
+.hf_token
+**/aria2.session
+**/aria2.log
+**/rpc.secret
+**/runner.pid
+**/.lock
+**/input.txt
+**/input.txt.selection
+**/.hf-aria2-manifest.json
+__pycache__/
+*.pyc

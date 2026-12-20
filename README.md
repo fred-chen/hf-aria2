@@ -1,0 +1,65 @@
+# hf-aria2
+
+Resume-safe Hugging Face repo downloads with `aria2c` (real HTTP Range resume),
+glob selection of files/sub-directories, and a manifest-based update check that
+also recognises files placed in the target directory by other tools.
+
+    ./aria2-hf-download.sh [options] <repo_id> <dest_dir> [endpoint]
+    ./hf-aria2-status.sh                 # progress of every tracked download
+    ./hf-aria2-stop.sh <repo_id>         # stop one download cleanly
+
+State lives in `~/hf-aria2/<repo_id>/` (one work dir per repo *and* per
+selection): `input.txt`, `aria2.session`, `aria2.log`, `rpc.port`, `rpc.secret`.
+Nothing there needs to be backed up; delete it and the next run rebuilds it.
+
+## Files vs sub-directories (globs)
+
+`-i/--include` and `-e/--exclude` take fnmatch globs, repeatable and
+comma-separable. `*` crosses `/`, and a bare directory name selects that whole
+sub-tree at any depth. The repo layout is recreated under `<dest_dir>`.
+
+    ./aria2-hf-download.sh -L repo                          # list with sizes
+    ./aria2-hf-download.sh -L -i '*.gguf' repo              # what the glob matches
+    ./aria2-hf-download.sh -i '*.gguf' repo /nfs/models/repo
+    ./aria2-hf-download.sh -i 'q4_k_m,q5_k_m' -e '*imatrix*' repo /nfs/models/repo
+    ./aria2-hf-download.sh -i 'model/int5/type3' repo /nfs/models/repo   # one deep sub-tree
+    ./aria2-hf-download.sh -e 'experimental' repo /nfs/models/repo       # drop a sub-tree
+
+## Update check
+
+Each run fetches the current file list and compares it with
+`<dest_dir>/.hf-aria2-manifest.json` (per file: size + content hash, i.e. LFS
+sha256 or git blob id, plus the repo commit):
+
+| state | meaning | action |
+|---|---|---|
+| `CHANGED` | remote hash/size differs, or the local content hash disagrees | local copy removed, refetched |
+| `NEW` | never seen before | downloaded |
+| `MISSING` | recorded before, local copy gone | downloaded |
+| `STALE` | local size wrong and no `.aria2` | refetched |
+| `PARTIAL` | `.aria2` control file present | aria2 resumes it |
+| `HAVE` | local copy matches the remote | kept, **not** handed to aria2 |
+| `REMOVED` | gone upstream | reported, kept unless `--prune` |
+| `ADOPT` | file already in the dir, not downloaded by this tool | verified and kept; moved aside as `*.mismatch-*`, never deleted |
+
+Local files are hashed by default up to 1 GiB each (then trusted from the
+manifest while size+mtime are unchanged): `-V` / `--verify-hashes` hashes every
+size, `--verify-hashes=off` compares sizes only. `--check` prints the report and
+touches nothing. `--no-update-check` turns the logic off.
+
+## Interrupting
+
+`Ctrl-C` once, or `kill -TERM <runner>`: the loop stops and progress is kept.
+Starting a second run for the same selection is refused (`flock` on the work
+dir), so re-running the identical command is always safe.
+
+Note that `aria2c --enable-rpc` does not exit when downloads finish; the runner
+watches `aria2.getGlobalStat` and issues `aria2.shutdown` itself, so a completed
+download does not leave a daemon behind.
+
+## Requirements
+
+`aria2c`, `python3`, `flock`, `curl`, and the `hf` CLI (optional, only for the
+final `.cache/huggingface` metadata pass; disable with `--no-metadata` or
+`WRITE_HF_METADATA=0`). Token resolution: `$HF_TOKEN`, then `~/hf-aria2/.hf_token`, then `~/.hf_token`
+(one file per line or a single line; never committed - see `.gitignore`).
