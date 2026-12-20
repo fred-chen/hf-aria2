@@ -270,16 +270,20 @@ def classify(a, s, old, verify_mode, verify_limit):
         return rec
 
     # size matches: is the content actually the remote content?
+    mtime = None
+    try:
+        mtime = os.stat(local).st_mtime_ns
+    except OSError:
+        pass
+    # A file we already proved identical earlier stays trusted while its size and
+    # mtime are unchanged - no matter what the current size limit is, so a single
+    # `-V` pass over huge shards keeps paying off on later default runs.
+    if (verify_mode != "off" and old and old.get("verified")
+            and str(old.get("sha") or "") == sha and int(old.get("size") or -1) == size
+            and old.get("mtime_ns") == mtime):
+        rec.update(st="have", how="cached", mtime_ns=mtime)
+        return rec
     if verify_mode != "off" and (verify_limit is None or size <= verify_limit):
-        mtime = None
-        try:
-            mtime = os.stat(local).st_mtime_ns
-        except OSError:
-            pass
-        if (old and old.get("verified") and str(old.get("sha") or "") == sha
-                and int(old.get("size") or -1) == size and old.get("mtime_ns") == mtime):
-            rec.update(st="have", how="cached")     # unchanged since we checked it
-            return rec
         got = hash_file(local, kind)
         if got is not None and got.lower() == sha.lower():
             rec.update(st="have", how="hash", verified=True, mtime_ns=mtime)
