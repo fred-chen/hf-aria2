@@ -1,7 +1,25 @@
 #!/usr/bin/env bash
-# Progress of aria2-based HF downloads.   usage: hf-aria2-status.sh [-v]
+# Progress of aria2-based HF downloads.
+#   usage: hf-aria2-status.sh [-r|--running] [-h|--help]
 # Run with sudo to get exact RPC numbers for work dirs owned by root.
 set -uo pipefail
+
+ONLY_RUNNING=0
+while [ $# -gt 0 ]; do
+  case $1 in
+    -r|--running) ONLY_RUNNING=1; shift ;;
+    -h|--help) cat <<'USAGE'
+usage: hf-aria2-status.sh [-r|--running]
+
+  (default)  show every download tracked in ~/hf-aria2 (and /root/hf-aria2)
+  -r, --running  show only currently running downloads (exit 1 if none)
+
+progress comes from aria2 RPC when available, otherwise from disk usage.
+USAGE
+      exit 0 ;;
+    *) echo "status: unknown option $1 (try -h)" >&2; exit 2 ;;
+  esac
+done
 
 BASES=("${HF_ARIA2_HOME:-$HOME/hf-aria2}" "$HOME/hf-aria2" /root/hf-aria2)
 for B in "${BASES[@]}"; do
@@ -84,14 +102,25 @@ for B in "${BASES[@]}"; do
     URL=$(grep -m1 'resolve/main/' "$IN" 2>/dev/null) || continue
     REPO=$(sed -E 's#https?://[^/]+/##; s#/resolve/main/.*##' <<<"$URL")
     DIR=$(grep -m1 -oP '(?<=^  dir=).*' "$IN")
+    LIVE=0
+    pgrep -f -- "--input-file=$IN" >/dev/null && LIVE=1
+    [ "$ONLY_RUNNING" = 1 ] && [ "$LIVE" = 0 ] && continue
     key="$REPO|$DIR|$(basename "$W")"   # per selection: two filters = two downloads
-    if pgrep -f -- "--input-file=$IN" >/dev/null; then
+    if [ "$LIVE" = 1 ]; then
       BEST["$key"]=$W                    # live download always wins
     else
       [ -z "${BEST[$key]:-}" ] && BEST["$key"]=$W
     fi
   done
 done
+
+if [ ${#BEST[@]} -eq 0 ]; then
+  if [ "$ONLY_RUNNING" = 1 ]; then
+    echo "No running downloads."
+    exit 1
+  fi
+  exit 0
+fi
 
 while IFS= read -r key; do
   [ -n "$key" ] || continue

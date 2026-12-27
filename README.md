@@ -6,6 +6,7 @@ also recognises files placed in the target directory by other tools.
 
     ./aria2-hf-download.sh [options] <repo_id> <dest_dir> [endpoint]
     ./hf-aria2-status.sh                 # progress of every tracked download
+    ./hf-aria2-status.sh -r               # only currently running downloads (exit 1 if none)
     ./hf-aria2-stop.sh <repo_id>         # stop one download cleanly
 
 State lives in `~/hf-aria2/<repo_id>/` (one work dir per repo *and* per
