@@ -47,6 +47,20 @@ manifest while size+mtime are unchanged): `-V` / `--verify-hashes` hashes every
 size, `--verify-hashes=off` compares sizes only. `--check` prints the report and
 touches nothing. `--no-update-check` turns the logic off.
 
+## Slow downloads
+
+`aria2c` opens up to 16 connections per file. `--lowest-speed-limit` used to
+abort any connection that dipped below 16 KiB/s, which on a high-latency link
+(HF's CDN is ~300 ms away here) repeatedly cut the connection count down to a
+handful while "Too slow" aborts piled up in the log. It is now `0` (disabled)
+by default; export `HF_ARIA2_LOWEST_SPEED=16K` to restore the old behaviour.
+A live download can be retuned through its RPC port
+(`aria2.changeOption` with `{"lowest-speed-limit":"0"}`).
+
+Note that `https://hf-mirror.com` is only a metadata mirror: `/resolve/…`
+requests are 302-redirected to Hugging Face's own CDN (`us.aws.cdn.hf.co`), so
+large-file throughput comes from that CDN, not from the mirror.
+
 ## Interrupting
 
 `Ctrl-C` once, or `kill -TERM <runner>`: the loop stops and progress is kept.

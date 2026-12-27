@@ -100,6 +100,11 @@ examples:
   aria2-hf-download.sh repo /nfs/models/repo                 # fetch/continue/update
   (for a mirror append https://hf-mirror.com after <dest_dir>)
 
+speed:   16 connections per file. If a download stalls or drops connections on a
+         high-latency link, aria2's --lowest-speed-limit aborts them; disabled by
+         default (HF_ARIA2_LOWEST_SPEED=16K restores the old behaviour).
+         A running download can be retuned without restarting:
+         aria2.changeOption lowest-speed-limit=0  (via the work dir's RPC port).
 resume:  re-run the identical command; aria2c continues from the .aria2 control file
          and changed files are refreshed automatically.
 stop:    Ctrl-C once (or kill -TERM <runner>) - progress is kept either way.
@@ -137,6 +142,11 @@ done
 REPO=${POS[0]:-}
 DEST=${POS[1]:-}
 ENDPOINT=${POS[2]:-${HF_ENDPOINT:-https://huggingface.co}}
+# aria2 aborts a connection when its speed stays below --lowest-speed-limit
+# (errorCode=5 "Too slow"). On high-latency links (HF CDN is ~300 ms away from here)
+# connections routinely dip below 16 KiB/s, so the default used to cut them off and
+# drop the connection count from 16 to a handful -> slow downloads. 0 disables it.
+LOWEST_SPEED=${HF_ARIA2_LOWEST_SPEED:-0}
 [ -n "$REPO" ] || { echo "error: repo id required" >&2; usage >&2; exit 2; }
 # classic slip: '<dest> <repo>' instead of '<repo> <dest>' -> the API 404 is cryptic
 case $REPO in /*|./|../*|./*|*://*)
@@ -244,7 +254,7 @@ build_args() { # $1 = attempt number -> sets PORT and ARIAL
     --split=16 --max-connection-per-server=16 --min-split-size=16M
     --file-allocation=none
     --max-tries=0 --retry-wait=10
-    --timeout=60 --connect-timeout=30 --lowest-speed-limit=16K
+    --timeout=60 --connect-timeout=30 --lowest-speed-limit="$LOWEST_SPEED"
     --disk-cache=32M
     --summary-interval=60 --console-log-level=warn
     --log="$LOG" --log-level=notice
