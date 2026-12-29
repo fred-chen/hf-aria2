@@ -56,12 +56,12 @@ usage: aria2-hf-download.sh [options] <repo_id> <dest_dir> [endpoint]
       --repo-type T    model | dataset | space (default: model)
       --no-metadata    skip the final "hf download" metadata pass
   -c, --connections N  total connections per file (default 16, env HF_ARIA2_CONNECTIONS;
-                       aria2 caps 16 per source host, so with the automatic
-                       hf-mirror.com + huggingface.co pair the max is 32)
+                       aria2 caps 16 per source host; the default HF endpoints
+                       hf-mirror.com + huggingface.co + hf-cdn.sufy.com give a
+                       ceiling of 48 connections with -c 48)
       --mirror URL     extra source URL for the same file (repeatable; each source
-                       gets its own 16-connection allowance) - can exceed 32 with
-                       more mirrors
-      --no-auto-mirror do not automatically pair hf-mirror.com with huggingface.co
+                       gets its own 16-connection allowance)
+      --no-auto-mirror do not automatically use the default HF mirror set
   -h, --help           this text
 
 glob rules (fnmatch; `*` also matches `/`):
@@ -107,9 +107,10 @@ examples:
   aria2-hf-download.sh repo /nfs/models/repo                 # fetch/continue/update
   (for a mirror append https://hf-mirror.com after <dest_dir>)
 
-speed:   aria2 caps --max-connection-per-server at 16 per source host. With the
-         automatic hf-mirror.com + huggingface.co source pair, -c 32 gives 32
-         connections (16 per host); add --mirror URL for more sources.
+speed:   aria2 caps --max-connection-per-server at 16 per source host. The
+         default HF endpoint set is hf-mirror.com + huggingface.co +
+         hf-cdn.sufy.com (three sources), so -c 48 gives 48 connections (16
+         per host); add --mirror URL for more sources.
          -c N (or HF_ARIA2_CONNECTIONS=N) sets the total; default 16.
          If a download stalls or drops connections on a high-latency link, aria2's
          --lowest-speed-limit aborts them; disabled by default
@@ -190,14 +191,16 @@ for m in ${MIRRORS[@]+"${MIRRORS[@]}"}; do
 done
 if [ "$AUTO_MIRROR" = 1 ]; then
   case "$(printf '%s' "$ENDPOINT" | sed -E 's#^[a-zA-Z]+://([^/]+).*#\1#')" in
-    hf-mirror.com|www.hf-mirror.com) _auto="https://huggingface.co" ;;
-    huggingface.co|www.huggingface.co) _auto="https://hf-mirror.com" ;;
-    *) _auto="" ;;
+    hf-mirror.com|www.hf-mirror.com|huggingface.co|www.huggingface.co|hf-cdn.sufy.com)
+      _auto_all=("https://hf-mirror.com" "https://huggingface.co" "https://hf-cdn.sufy.com")
+      ;;
+    *) _auto_all=() ;;
   esac
-  if [ -n "$_auto" ] && [ "$_auto" != "$ENDPOINT" ]; then
+  for _auto in ${_auto_all[@]+"${_auto_all[@]}"}; do
+    [ "$_auto" = "$ENDPOINT" ] && continue
     _dup=0; for m in ${MIRROR_LIST[@]+"${MIRROR_LIST[@]}"}; do [ "$m" = "$_auto" ] && _dup=1; done
     [ "$_dup" = 0 ] && MIRROR_LIST+=("$_auto")
-  fi
+  done
 fi
 NSRC=$(( 1 + ${#MIRROR_LIST[@]} ))
 case "$CONNECTIONS" in ''|*[!0-9]*) echo "error: -c/--connections must be a positive integer (got '$CONNECTIONS')" >&2; exit 2 ;; esac
