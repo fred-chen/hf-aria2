@@ -180,7 +180,7 @@ case $REPO_TYPE in model|dataset|space) ;; *) echo "error: --repo-type must be m
 # --- sources and per-file connection budget ----------------------------------------
 # aria2 refuses --max-connection-per-server above 16. To go higher, give it the same
 # file from more than one source host (TAB separated in the input file): the limit
-# applies per host. For HF we can pair the mirror and the canonical endpoint.
+# applies per host. For HF we use the known mirror set (hf-mirror, huggingface, sufy).
 MIRROR_LIST=()
 for m in ${MIRRORS[@]+"${MIRRORS[@]}"}; do
   IFS=',' read -r -a _parts <<< "$m"
