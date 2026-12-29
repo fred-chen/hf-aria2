@@ -58,6 +58,13 @@ putting both URLs TAB-separated on one aria2 input line, so **`-c 32`** gives
 32 connections (16 per host). More `--mirror URL` sources raise the ceiling by
 16 each; `--no-auto-mirror` disables the automatic pair.
 
+Tested extra source: `https://hf-cdn.sufy.com` (Sufy's HF mirror, 302s to the
+HF CDN) works as a third source, so `-c 48 --mirror https://hf-cdn.sufy.com`
+opened 48 connections in testing. `hf.co`, `www.huggingface.co` and
+`aifasthub.com` just redirect to `huggingface.co` and do not add independent
+connections. Note that every source receives the `Authorization` header, so
+only add mirrors you trust (especially for gated/private repos).
+
 `--lowest-speed-limit` used to abort any connection that dipped below 16 KiB/s,
 which on a high-latency link (HF's CDN is ~300 ms away here) repeatedly cut the
 connection count down to a handful while "Too slow" aborts piled up in the log.
