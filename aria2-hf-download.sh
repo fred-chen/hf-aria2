@@ -55,6 +55,13 @@ usage: aria2-hf-download.sh [options] <repo_id> <dest_dir> [endpoint]
       --revision R     branch / tag / commit id (default: main)
       --repo-type T    model | dataset | space (default: model)
       --no-metadata    skip the final "hf download" metadata pass
+  -c, --connections N  total connections per file (default 16, env HF_ARIA2_CONNECTIONS;
+                       aria2 caps 16 per source host, so with the automatic
+                       hf-mirror.com + huggingface.co pair the max is 32)
+      --mirror URL     extra source URL for the same file (repeatable; each source
+                       gets its own 16-connection allowance) - can exceed 32 with
+                       more mirrors
+      --no-auto-mirror do not automatically pair hf-mirror.com with huggingface.co
   -h, --help           this text
 
 glob rules (fnmatch; `*` also matches `/`):
@@ -100,9 +107,13 @@ examples:
   aria2-hf-download.sh repo /nfs/models/repo                 # fetch/continue/update
   (for a mirror append https://hf-mirror.com after <dest_dir>)
 
-speed:   16 connections per file. If a download stalls or drops connections on a
-         high-latency link, aria2's --lowest-speed-limit aborts them; disabled by
-         default (HF_ARIA2_LOWEST_SPEED=16K restores the old behaviour).
+speed:   aria2 caps --max-connection-per-server at 16 per source host. With the
+         automatic hf-mirror.com + huggingface.co source pair, -c 32 gives 32
+         connections (16 per host); add --mirror URL for more sources.
+         -c N (or HF_ARIA2_CONNECTIONS=N) sets the total; default 16.
+         If a download stalls or drops connections on a high-latency link, aria2's
+         --lowest-speed-limit aborts them; disabled by default
+         (HF_ARIA2_LOWEST_SPEED=16K restores the old behaviour).
          A running download can be retuned without restarting:
          aria2.changeOption lowest-speed-limit=0  (via the work dir's RPC port).
 resume:  re-run the identical command; aria2c continues from the .aria2 control file
@@ -114,6 +125,7 @@ USAGE
 
 INCL=(); EXCL=(); POS=(); LIST=0; DO_META=1; REVISION=main; REPO_TYPE=model
 CHECK=0; NO_UPDATE=0; PRUNE=0; VERIFY=""
+CONNECTIONS=${HF_ARIA2_CONNECTIONS:-16}; MIRRORS=(); AUTO_MIRROR=1
 while [ $# -gt 0 ]; do
   case $1 in
     -i|--include)   [ $# -ge 2 ] || { echo "error: $1 needs an argument" >&2; exit 2; }; INCL+=("$2"); shift 2 ;;
@@ -132,6 +144,11 @@ while [ $# -gt 0 ]; do
     --repo-type)    [ $# -ge 2 ] || { echo "error: $1 needs an argument" >&2; exit 2; }; REPO_TYPE=$2; shift 2 ;;
     --repo-type=*)  REPO_TYPE=${1#*=}; shift ;;
     --no-metadata)  DO_META=0; shift ;;
+    -c|--connections) [ $# -ge 2 ] || { echo "error: $1 needs an argument" >&2; exit 2; }; CONNECTIONS=$2; shift 2 ;;
+    --connections=*) CONNECTIONS=${1#*=}; shift ;;
+    --mirror|--mirrors) [ $# -ge 2 ] || { echo "error: $1 needs an argument" >&2; exit 2; }; MIRRORS+=("$2"); shift 2 ;;
+    --mirror=*|--mirrors=*) MIRRORS+=("${1#*=}"); shift ;;
+    --no-auto-mirror) AUTO_MIRROR=0; shift ;;
     -h|--help)      usage; exit 0 ;;
     --)             shift; while [ $# -gt 0 ]; do POS+=("$1"); shift; done ;;
     -*)             echo "error: unknown option $1" >&2; usage >&2; exit 2 ;;
@@ -147,6 +164,7 @@ ENDPOINT=${POS[2]:-${HF_ENDPOINT:-https://huggingface.co}}
 # connections routinely dip below 16 KiB/s, so the default used to cut them off and
 # drop the connection count from 16 to a handful -> slow downloads. 0 disables it.
 LOWEST_SPEED=${HF_ARIA2_LOWEST_SPEED:-0}
+ENDPOINT=${ENDPOINT%/}
 [ -n "$REPO" ] || { echo "error: repo id required" >&2; usage >&2; exit 2; }
 # classic slip: '<dest> <repo>' instead of '<repo> <dest>' -> the API 404 is cryptic
 case $REPO in /*|./|../*|./*|*://*)
@@ -157,6 +175,40 @@ if [ "$LIST" != 1 ] && [ -z "$DEST" ]; then
   echo "error: destination dir required (or use -L to just list the repo)" >&2; usage >&2; exit 2
 fi
 case $REPO_TYPE in model|dataset|space) ;; *) echo "error: --repo-type must be model|dataset|space" >&2; exit 2 ;; esac
+
+# --- sources and per-file connection budget ----------------------------------------
+# aria2 refuses --max-connection-per-server above 16. To go higher, give it the same
+# file from more than one source host (TAB separated in the input file): the limit
+# applies per host. For HF we can pair the mirror and the canonical endpoint.
+MIRROR_LIST=()
+for m in ${MIRRORS[@]+"${MIRRORS[@]}"}; do
+  IFS=',' read -r -a _parts <<< "$m"
+  for part in "${_parts[@]}"; do
+    part=${part%/}
+    [ -n "$part" ] && [ "$part" != "$ENDPOINT" ] && MIRROR_LIST+=("$part")
+  done
+done
+if [ "$AUTO_MIRROR" = 1 ]; then
+  case "$(printf '%s' "$ENDPOINT" | sed -E 's#^[a-zA-Z]+://([^/]+).*#\1#')" in
+    hf-mirror.com|www.hf-mirror.com) _auto="https://huggingface.co" ;;
+    huggingface.co|www.huggingface.co) _auto="https://hf-mirror.com" ;;
+    *) _auto="" ;;
+  esac
+  if [ -n "$_auto" ] && [ "$_auto" != "$ENDPOINT" ]; then
+    _dup=0; for m in ${MIRROR_LIST[@]+"${MIRROR_LIST[@]}"}; do [ "$m" = "$_auto" ] && _dup=1; done
+    [ "$_dup" = 0 ] && MIRROR_LIST+=("$_auto")
+  fi
+fi
+NSRC=$(( 1 + ${#MIRROR_LIST[@]} ))
+case "$CONNECTIONS" in ''|*[!0-9]*) echo "error: -c/--connections must be a positive integer (got '$CONNECTIONS')" >&2; exit 2 ;; esac
+[ "$CONNECTIONS" -ge 1 ] || { echo "error: -c/--connections must be >= 1" >&2; exit 2; }
+MAXCONN=$(( 16 * NSRC ))
+if [ "$CONNECTIONS" -gt "$MAXCONN" ]; then
+  echo "error: aria2 allows at most 16 connections per source host; with $NSRC source(s) the max is $MAXCONN." >&2
+  echo "       add --mirror URL for another source, or use -c $MAXCONN" >&2
+  exit 2
+fi
+PER_SRV=$(( (CONNECTIONS + NSRC - 1) / NSRC )); [ "$PER_SRV" -lt 1 ] && PER_SRV=1
 
 # NOTE: never write "~" inside quotes - bash does not expand it there.
 BASE="${HF_ARIA2_HOME:-$HOME/hf-aria2}"
@@ -176,6 +228,7 @@ LOG="$WORK/aria2.log"
 GEN=(--revision "$REVISION" --repo-type "$REPO_TYPE")
 for p in ${INCL[@]+"${INCL[@]}"}; do GEN+=(--include "$p"); done
 for p in ${EXCL[@]+"${EXCL[@]}"}; do GEN+=(--exclude "$p"); done
+for m in ${MIRROR_LIST[@]+"${MIRROR_LIST[@]}"}; do GEN+=(--mirror "$m"); done
 [ -n "$VERIFY" ] && GEN+=(--verify-hashes "$VERIFY")
 [ "$NO_UPDATE" = 1 ] && GEN+=(--no-update-check)
 [ "$PRUNE" = 1 ] && GEN+=(--prune)
@@ -251,7 +304,7 @@ build_args() { # $1 = attempt number -> sets PORT and ARIAL
     --continue=true
     --auto-file-renaming=false
     --allow-overwrite=false
-    --split=16 --max-connection-per-server=16 --min-split-size=16M
+    --split="$CONNECTIONS" --max-connection-per-server="$PER_SRV" --min-split-size=16M
     --file-allocation=none
     --max-tries=0 --retry-wait=10
     --timeout=60 --connect-timeout=30 --lowest-speed-limit="$LOWEST_SPEED"
@@ -263,6 +316,7 @@ build_args() { # $1 = attempt number -> sets PORT and ARIAL
   )
   # an empty "Bearer " header can make the CDN reject the request - only send a real one
   [ -n "$HF_TOKEN" ] && ARIAL+=( --header="Authorization: Bearer $HF_TOKEN" )
+  echo "[$(date '+%F %T')] connections: $CONNECTIONS total ($PER_SRV/host x $NSRC source(s): $ENDPOINT${MIRROR_LIST[*]:+ $(printf '%s ' "${MIRROR_LIST[@]}")})" | tee -a "$LOG"
   echo "[$(date '+%F %T')] rpc: 127.0.0.1:$PORT  log: $LOG"
   return 0
 }

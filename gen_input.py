@@ -401,6 +401,9 @@ def main():
     ap.add_argument("-e", "-x", "--exclude", action="append", default=[], metavar="GLOB")
     ap.add_argument("--revision", default="main")
     ap.add_argument("--repo-type", default="model", choices=sorted(API_TYPES))
+    ap.add_argument("--mirror", action="append", default=[], metavar="URL",
+                    help="extra source base URL for the same file (TAB-separated mirror in "
+                         "the aria2 input file; each source gets its own connection limit)")
     ap.add_argument("-L", "--list", action="store_true", help="print the file list and exit")
     ap.add_argument("--check", action="store_true",
                     help="compare remote repo with local disk, report changes, exit")
@@ -526,6 +529,15 @@ def main():
         save_json(manifest_path, man)
 
     # ---- aria2 input file ---------------------------------------------------------
+    # Build the list of source base URLs. Multiple sources for one file are put on the
+    # same aria2 input-file line, TAB separated, so aria2 treats them as mirrors and
+    # applies --max-connection-per-server per source (2 sources -> up to 32 conns).
+    sources = []
+    for src in [a.endpoint] + list(a.mirror):
+        src = (src or "").strip().rstrip("/")
+        if src and src not in sources:
+            sources.append(src)
+
     # Only files that still need bytes go to aria2c. Files already complete ("have")
     # must NOT be handed to aria2: with --allow-overwrite=false and no .aria2 control
     # file it aborts them with errorCode=13, and the caller's retry loop would spin
@@ -539,8 +551,9 @@ def main():
     for x in to_download:
         path = x["s"]["rfilename"]
         sub = os.path.dirname(path)
-        url = f"{a.endpoint.rstrip('/')}/{a.repo_id}/resolve/{a.revision}/{urllib.parse.quote(path)}"
-        lines.append(url)
+        quoted = urllib.parse.quote(path)
+        urls = [f"{src}/{a.repo_id}/resolve/{a.revision}/{quoted}" for src in sources]
+        lines.append("\t".join(urls))
         lines.append(f"  out={os.path.basename(path)}")
         lines.append(f"  dir={os.path.join(a.dest_dir, sub) if sub else a.dest_dir}")
         os.makedirs(os.path.join(a.dest_dir, sub) if sub else a.dest_dir, exist_ok=True)
@@ -563,7 +576,7 @@ def main():
                        "repo_type": a.repo_type, "include": a.include, "exclude": a.exclude,
                        "files": len(chosen_sibs), "to_download": len(to_download),
                        "skipped": skipped, "bytes": all_total, "download_bytes": dl_total,
-                       "commit": commit_now,
+                       "commit": commit_now, "sources": sources,
                        "paths": [x["s"]["rfilename"] for x in actions]}, fh, indent=1)
 
     filt = f" include={a.include}" if a.include else ""

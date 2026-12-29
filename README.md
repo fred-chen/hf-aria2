@@ -50,12 +50,19 @@ touches nothing. `--no-update-check` turns the logic off.
 
 ## Slow downloads
 
-`aria2c` opens up to 16 connections per file. `--lowest-speed-limit` used to
-abort any connection that dipped below 16 KiB/s, which on a high-latency link
-(HF's CDN is ~300 ms away here) repeatedly cut the connection count down to a
-handful while "Too slow" aborts piled up in the log. It is now `0` (disabled)
-by default; export `HF_ARIA2_LOWEST_SPEED=16K` to restore the old behaviour.
-A live download can be retuned through its RPC port
+`aria2c` caps `--max-connection-per-server` at **16 per source host**. The
+default is 16 total connections per file; `-c N` / `--connections N` (or
+`HF_ARIA2_CONNECTIONS=N`) sets it. When the endpoint is `hf-mirror.com` the
+script automatically adds `huggingface.co` as a second source (and vice versa),
+putting both URLs TAB-separated on one aria2 input line, so **`-c 32`** gives
+32 connections (16 per host). More `--mirror URL` sources raise the ceiling by
+16 each; `--no-auto-mirror` disables the automatic pair.
+
+`--lowest-speed-limit` used to abort any connection that dipped below 16 KiB/s,
+which on a high-latency link (HF's CDN is ~300 ms away here) repeatedly cut the
+connection count down to a handful while "Too slow" aborts piled up in the log.
+It is now `0` (disabled) by default; export `HF_ARIA2_LOWEST_SPEED=16K` to
+restore the old behaviour. A live download can be retuned through its RPC port
 (`aria2.changeOption` with `{"lowest-speed-limit":"0"}`).
 
 Note that `https://hf-mirror.com` is only a metadata mirror: `/resolve/…`
