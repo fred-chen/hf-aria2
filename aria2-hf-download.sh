@@ -55,12 +55,11 @@ usage: aria2-hf-download.sh [options] <repo_id> <dest_dir> [endpoint]
       --revision R     branch / tag / commit id (default: main)
       --repo-type T    model | dataset | space (default: model)
       --no-metadata    skip the final "hf download" metadata pass
-  -c, --connections N  total connections per file (default 16, env HF_ARIA2_CONNECTIONS;
-                       aria2 caps 16 per source host; the default HF endpoints
-                       hf-mirror.com + huggingface.co + hf-cdn.sufy.com give a
-                       ceiling of 48 connections with -c 48)
+  [endpoint]           optional 3rd positional; default https://hf-mirror.com
+  -c, --connections N  total connections per file (default: 16 x sources = 48;
+                       set explicitly or via HF_ARIA2_CONNECTIONS to override)
       --mirror URL     extra source URL for the same file (repeatable; each source
-                       gets its own 16-connection allowance)
+                       adds 16 connections by default)
       --no-auto-mirror do not automatically use the default HF mirror set
   -h, --help           this text
 
@@ -105,13 +104,12 @@ examples:
   aria2-hf-download.sh -V repo /nfs/models/repo             # ... by content hash
   aria2-hf-download.sh --verify-hashes=off repo /nfs/models/repo   # size-only
   aria2-hf-download.sh repo /nfs/models/repo                 # fetch/continue/update
-  (for a mirror append https://hf-mirror.com after <dest_dir>)
+  (endpoint is optional: the default HF source set is already used)
 
-speed:   aria2 caps --max-connection-per-server at 16 per source host. The
-         default HF endpoint set is hf-mirror.com + huggingface.co +
-         hf-cdn.sufy.com (three sources), so -c 48 gives 48 connections (16
-         per host); add --mirror URL for more sources.
-         -c N (or HF_ARIA2_CONNECTIONS=N) sets the total; default 16.
+speed:   aria2 caps --max-connection-per-server at 16 per source host, so by
+         default each of the 3 HF sources gets 16 connections = 48 total, with
+         no flags needed. -c N (or HF_ARIA2_CONNECTIONS=N) overrides the total;
+         --mirror URL adds another source (+16 connections).
          If a download stalls or drops connections on a high-latency link, aria2's
          --lowest-speed-limit aborts them; disabled by default
          (HF_ARIA2_LOWEST_SPEED=16K restores the old behaviour).
@@ -126,7 +124,7 @@ USAGE
 
 INCL=(); EXCL=(); POS=(); LIST=0; DO_META=1; REVISION=main; REPO_TYPE=model
 CHECK=0; NO_UPDATE=0; PRUNE=0; VERIFY=""
-CONNECTIONS=${HF_ARIA2_CONNECTIONS:-16}; MIRRORS=(); AUTO_MIRROR=1
+CONNECTIONS=${HF_ARIA2_CONNECTIONS:-}; MIRRORS=(); AUTO_MIRROR=1
 while [ $# -gt 0 ]; do
   case $1 in
     -i|--include)   [ $# -ge 2 ] || { echo "error: $1 needs an argument" >&2; exit 2; }; INCL+=("$2"); shift 2 ;;
@@ -159,7 +157,7 @@ done
 
 REPO=${POS[0]:-}
 DEST=${POS[1]:-}
-ENDPOINT=${POS[2]:-${HF_ENDPOINT:-https://huggingface.co}}
+ENDPOINT=${POS[2]:-${HF_ENDPOINT:-https://hf-mirror.com}}
 # aria2 aborts a connection when its speed stays below --lowest-speed-limit
 # (errorCode=5 "Too slow"). On high-latency links (HF CDN is ~300 ms away from here)
 # connections routinely dip below 16 KiB/s, so the default used to cut them off and
@@ -194,7 +192,7 @@ if [ "$AUTO_MIRROR" = 1 ]; then
     hf-mirror.com|www.hf-mirror.com|huggingface.co|www.huggingface.co|hf-cdn.sufy.com)
       _auto_all=("https://hf-mirror.com" "https://huggingface.co" "https://hf-cdn.sufy.com")
       ;;
-    *) _auto_all=() ;;
+    *) _auto_all=("https://hf-mirror.com" "https://huggingface.co" "https://hf-cdn.sufy.com") ;;
   esac
   for _auto in ${_auto_all[@]+"${_auto_all[@]}"}; do
     [ "$_auto" = "$ENDPOINT" ] && continue
@@ -203,13 +201,17 @@ if [ "$AUTO_MIRROR" = 1 ]; then
   done
 fi
 NSRC=$(( 1 + ${#MIRROR_LIST[@]} ))
-case "$CONNECTIONS" in ''|*[!0-9]*) echo "error: -c/--connections must be a positive integer (got '$CONNECTIONS')" >&2; exit 2 ;; esac
-[ "$CONNECTIONS" -ge 1 ] || { echo "error: -c/--connections must be >= 1" >&2; exit 2; }
 MAXCONN=$(( 16 * NSRC ))
-if [ "$CONNECTIONS" -gt "$MAXCONN" ]; then
-  echo "error: aria2 allows at most 16 connections per source host; with $NSRC source(s) the max is $MAXCONN." >&2
-  echo "       add --mirror URL for another source, or use -c $MAXCONN" >&2
-  exit 2
+if [ -z "$CONNECTIONS" ]; then
+  CONNECTIONS=$MAXCONN            # default: 16 connections per source
+else
+  case "$CONNECTIONS" in ''|*[!0-9]*) echo "error: -c/--connections must be a positive integer (got '$CONNECTIONS')" >&2; exit 2 ;; esac
+  [ "$CONNECTIONS" -ge 1 ] || { echo "error: -c/--connections must be >= 1" >&2; exit 2; }
+  if [ "$CONNECTIONS" -gt "$MAXCONN" ]; then
+    echo "error: aria2 allows at most 16 connections per source host; with $NSRC source(s) the max is $MAXCONN." >&2
+    echo "       add --mirror URL for another source, or use -c $MAXCONN" >&2
+    exit 2
+  fi
 fi
 PER_SRV=$(( (CONNECTIONS + NSRC - 1) / NSRC )); [ "$PER_SRV" -lt 1 ] && PER_SRV=1
 

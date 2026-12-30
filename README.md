@@ -50,14 +50,22 @@ touches nothing. `--no-update-check` turns the logic off.
 
 ## Slow downloads
 
-`aria2c` caps `--max-connection-per-server` at **16 per source host**. The
-default is 16 total connections per file; `-c N` / `--connections N` (or
-`HF_ARIA2_CONNECTIONS=N`) sets it. When the endpoint is one of the known HF
-endpoints (`hf-mirror.com`, `huggingface.co`, `hf-cdn.sufy.com`), the script
-automatically uses all three as sources (URLs TAB-separated on one aria2 input
-line), giving a ceiling of 48 connections with **`-c 48`** (16 per host).
-More `--mirror URL` sources raise the ceiling by 16 each; `--no-auto-mirror`
-disables the automatic source set.
+**No flags needed for full speed.** Just run:
+
+```sh
+./aria2-hf-download.sh <repo_id> <dest_dir>
+```
+
+The default endpoint is `https://hf-mirror.com`, and the script automatically
+fetches each file from all three HF sources — `hf-mirror.com`,
+`huggingface.co`, `hf-cdn.sufy.com` — resolving to the same revision/commit.
+`aria2c` caps `--max-connection-per-server` at **16 per source host**, so the
+default is 16 × 3 = **48 connections per file** (with `--split=48`).
+
+`-c N` / `--connections N` (or `HF_ARIA2_CONNECTIONS=N`) overrides the total;
+`--mirror URL` adds another source (and another 16 connections by default);
+`--no-auto-mirror` disables the automatic source set; an optional 3rd positional
+can override the primary endpoint.
 
 `hf.co`, `www.huggingface.co` and `aifasthub.com` just redirect to
 `huggingface.co` and do not add independent connections. Note that every
